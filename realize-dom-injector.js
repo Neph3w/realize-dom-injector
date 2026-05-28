@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Realize – Automações
 // @namespace    http://tampermonkey.net/
-// @version      18.0
+// @version      21.1
 // @description  Formata figuras, parágrafos, links, referências e blocos na plataforma Realize
 // @match        *://vitru.realize.pro.br/*
 // @grant        none
@@ -10,10 +10,11 @@
 (function () {
   'use strict';
 
-  const backups         = [];
-  const backupsParagraf = [];
-  const backupsLinks    = [];
-  const backupsTabelas  = []; // histórico para desfazer imagem→tabela
+  const backups              = [];
+  const backupsParagraf      = [];
+  const backupsLinks         = [];
+  const backupsTabelas       = [];
+  const backupsCentralizar   = []; // histórico para desfazer centralizar imagens
 
   const SELETOR_BLOCOS = [
     'D-DESTAQUE','D-CAIXA','D-PROGRAMACAO','D-CDIRETA',
@@ -37,11 +38,13 @@
     #rz-panel button:hover { opacity: 0.82; }
     #btn-contar              { background: #f0f0f0; color: #333; }
     #btn-formatar            { background: #e05469; color: #fff; }
+    #btn-centralizar-imgs    { background: #e07c34; color: #fff; }
     #btn-espacar-par         { background: #4a7fc1; color: #fff; }
     #btn-espacar-selecao     { background: #3a6fa8; color: #fff; }
     #btn-texto-sanfona       { background: #0891b2; color: #fff; }
     #rz-bloco-tipo { width:100%; box-sizing:border-box; padding:7px 10px; border:1px solid #ddd; border-radius:6px; font-size:12px; color:#333; outline:none; margin-bottom:6px; }
     #rz-bloco-tipo:focus { border-color: #0891b2; }
+    #btn-formatar-lista      { background: #0f766e; color: #fff; }
     #btn-formatar-links      { background: #5a9e6f; color: #fff; }
     #btn-formatar-refs       { background: #8b5cf6; color: #fff; }
     #btn-img-tabela          { background: #f59e0b; color: #fff; }
@@ -54,6 +57,22 @@
       margin-bottom: 6px;
     }
     #rz-api-wrap input:focus, #rz-api-wrap select:focus { border-color: #8b5cf6; }
+
+
+    #rz-questoes-wrap { display: none; margin-bottom: 6px; }
+    #rz-questoes-wrap textarea {
+      width: 100%; box-sizing: border-box; height: 180px; padding: 7px 10px;
+      border: 1px solid #ddd; border-radius: 6px; font-size: 11px; color: #333;
+      outline: none; resize: vertical; font-family: Arial, sans-serif; line-height: 1.4;
+      margin-bottom: 6px;
+    }
+    #rz-questoes-wrap textarea:focus { border-color: #7c3aed; }
+    #rz-questoes-wrap .rz-q-hint {
+      font-size: 10px; color: #888; margin-bottom: 6px; line-height: 1.4;
+    }
+    #btn-gerar-questoes     { background: #7c3aed; color: #fff; }
+    #btn-gerar-questoes-ok  { background: #16a34a; color: #fff; }
+    #btn-gerar-questoes-cancelar { background: #aaa; color: #fff; }
     #rz-status { margin-top: 8px; padding: 8px 10px; border-radius: 6px; background: #f7f7f7; color: #555; font-size: 11px; line-height: 1.5; min-height: 36px; white-space: pre-wrap; max-height: 220px; overflow-y: auto; }
   `;
   document.head.appendChild(style);
@@ -77,6 +96,7 @@
     <div class="rz-secao">Figuras</div>
     <button id="btn-contar">🔍 Quantos blocos há na página?</button>
     <button id="btn-formatar">✅ Formatar todos os blocos</button>
+    <button id="btn-centralizar-imgs">🖼️ Centralizar imagens</button>
 
     <div class="rz-secao">Parágrafos</div>
     <button id="btn-espacar-par">↕️ Espaçar entre parágrafos</button>
@@ -89,8 +109,10 @@
       <option value="I-ABA">Aba</option>
     </select>
     <button id="btn-texto-sanfona">📋 Texto → Bloco selecionado</button>
+    <button id="btn-formatar-lista">🔀 Formatar listas</button>
 
-    <div class="rz-secao">Links</div>
+
+        <div class="rz-secao">Links</div>
     <button id="btn-formatar-links">🔗 Formatar links</button>
 
     <div class="rz-secao">Tabelas (IA)</div>
@@ -98,6 +120,15 @@
 
     <div class="rz-secao">Referências (IA)</div>
     <button id="btn-formatar-refs">📚 Formatar referências selecionadas</button>
+
+    <div class="rz-secao">Questões</div>
+    <button id="btn-gerar-questoes">❓ Gerar questões</button>
+    <div id="rz-questoes-wrap">
+      <div class="rz-q-hint">Cole as questões abaixo.<br>Marque a correta com <strong>( x )</strong> ou <strong>Ctrl+B</strong> na alternativa.</div>
+      <textarea id="rz-questoes-texto" placeholder="1 Enunciado da questão...&#10;a) (   ) Alternativa A&#10;b) ( x ) Alternativa correta&#10;c) (   ) Alternativa C&#10;d) (   ) Alternativa D"></textarea>
+      <button id="btn-gerar-questoes-ok">✅ Gerar blocos</button>
+      <button id="btn-gerar-questoes-cancelar">✕ Cancelar</button>
+    </div>
 
     <div class="rz-secao">Geral</div>
     <button id="btn-desfazer">↩️ Desfazer tudo</button>
@@ -113,6 +144,8 @@
   apiInput.value  = localStorage.getItem('rz_api_key')      || '';
   apiSelect.value = localStorage.getItem('rz_api_provider') || 'gemini';
   apiInput.addEventListener('change',  () => localStorage.setItem('rz_api_key',      apiInput.value.trim()));
+
+
   apiSelect.addEventListener('change', () => localStorage.setItem('rz_api_provider', apiSelect.value));
 
   // ── Botão reabrir ─────────────────────────────────────────────────────────
@@ -176,6 +209,12 @@
     return el;
   }
 
+  // ── Helper: capitaliza a primeira letra de uma string ─────────────────────
+  function capitalizar(str) {
+    if (!str) return str;
+    return str.charAt(0).toUpperCase() + str.slice(1);
+  }
+
   // ── Contar blocos figura ──────────────────────────────────────────────────
   document.getElementById('btn-contar').addEventListener('click', () => {
     const iDoc = getIframeDoc();
@@ -227,6 +266,157 @@
     status.textContent = ok > 0
       ? `✅ ${ok} figura(s) formatada(s)!${erros ? `\n⚠️ ${erros} com erro.` : ''}`
       : `⚠️ Nenhuma figura processada.`;
+  });
+
+  // ══════════════════════════════════════════════════════════════════════════
+  // ── CENTRALIZAR IMAGENS (baseado em seleção) ──────────────────────────════
+  // ══════════════════════════════════════════════════════════════════════════
+  document.getElementById('btn-centralizar-imgs').addEventListener('click', () => {
+    const iDoc = getIframeDoc();
+    if (!iDoc) { status.textContent = '⚠️ Iframe não encontrado.'; return; }
+
+    function textoLimpo(el) {
+      return el.textContent.replace(/[\u00A0\s]/g, '');
+    }
+
+    function aplicarGrupo(containerImg, pTitulo, pFonte) {
+      const snap = {
+        pImg:                containerImg,
+        pTitulo:             pTitulo,
+        pFonte:              pFonte,
+        pImgHtmlAnterior:    containerImg.outerHTML,
+        pTituloHtmlAnterior: pTitulo ? pTitulo.outerHTML : null,
+        pFonteHtmlAnterior:  pFonte  ? pFonte.outerHTML  : null,
+        pai: containerImg.parentNode,
+      };
+
+      containerImg.style.textAlign = 'center';
+
+      if (pTitulo) {
+        const ehHeading = /^H[1-6]$/.test(pTitulo.tagName);
+        if (ehHeading) {
+          const novoPTitulo = iDoc.createElement('p');
+          novoPTitulo.style.textAlign = 'center';
+          novoPTitulo.innerHTML = `<strong>${pTitulo.innerHTML}</strong>`;
+          pTitulo.parentNode.replaceChild(novoPTitulo, pTitulo);
+          snap.pTitulo = novoPTitulo;
+        } else {
+          pTitulo.style.textAlign = 'center';
+          const strong = pTitulo.querySelector('strong');
+          const jaInteiro = strong && textoLimpo(pTitulo) === textoLimpo(strong);
+          if (!jaInteiro) pTitulo.innerHTML = `<strong>${pTitulo.innerHTML}</strong>`;
+        }
+      }
+
+      if (pFonte) {
+        pFonte.style.textAlign = 'center';
+        const semPrefixo = pFonte.textContent.trim().replace(/^fonte\s*:\s*/i, '').trim();
+        pFonte.innerHTML = `<strong>FONTE:</strong> ${processarFonte(semPrefixo)}`;
+      }
+
+      backupsCentralizar.push(snap);
+    }
+
+    const iWin      = iDoc.defaultView || iDoc.parentWindow;
+    const selection = iWin.getSelection();
+    const temSelecao = selection && selection.rangeCount > 0 && selection.toString().trim() !== '';
+
+    if (temSelecao) {
+      const range = selection.getRangeAt(0);
+
+      const todosEls = [...iDoc.querySelectorAll('p, div, figure, section, article, h1, h2, h3, h4, h5, h6')];
+      const naSelecao = todosEls.filter(el =>
+        range.intersectsNode(el) &&
+        !el.closest('.T-FIGURA') &&
+        !el.closest('[data-interaction="true"]') &&
+        !el.querySelector('p, div, figure, h1, h2, h3, h4, h5, h6')
+      );
+
+      if (naSelecao.length === 0) {
+        status.textContent = '⚠️ Nenhum parágrafo encontrado na seleção.';
+        return;
+      }
+
+      const comImg = naSelecao.filter(el => el.querySelector('img[src]'));
+      const semImg = naSelecao.filter(el => !el.querySelector('img[src]'));
+
+      if (comImg.length === 0) {
+        status.textContent = '⚠️ Nenhuma imagem na seleção.\nSelecione o bloco completo: título + imagem + fonte.';
+        return;
+      }
+
+      let ok = 0;
+      comImg.forEach(containerImg => {
+        const idxImg = naSelecao.indexOf(containerImg);
+
+        let pTitulo = null;
+        for (let i = idxImg - 1; i >= 0; i--) {
+          if (!semImg.includes(naSelecao[i])) continue;
+          const t = naSelecao[i].textContent.trim().toLowerCase();
+          if (!t.startsWith('fonte') && textoLimpo(naSelecao[i]) !== '') pTitulo = naSelecao[i];
+          break;
+        }
+
+        let pFonte = null;
+        for (let i = idxImg + 1; i < naSelecao.length; i++) {
+          if (!semImg.includes(naSelecao[i])) continue;
+          if (naSelecao[i].textContent.trim().toLowerCase().startsWith('fonte')) pFonte = naSelecao[i];
+          break;
+        }
+
+        aplicarGrupo(containerImg, pTitulo, pFonte);
+        ok++;
+      });
+
+      selection.removeAllRanges();
+      status.textContent = `✅ ${ok} imagem(ns) centralizada(s)!`;
+      return;
+    }
+
+    const todasImagens = [...iDoc.querySelectorAll('img[src]')].filter(img =>
+      !img.closest('.T-FIGURA') && !img.closest('[data-interaction="true"]')
+    );
+
+    if (todasImagens.length === 0) {
+      status.textContent = '⚠️ Nenhuma imagem encontrada.\nDica: selecione o bloco (título + imagem + fonte) antes de clicar.';
+      return;
+    }
+
+    const jaProcessados = new Set();
+    let ok = 0;
+
+    todasImagens.forEach(imgEl => {
+      let container = imgEl.parentElement;
+      while (container && container !== iDoc.body) {
+        if (['P','DIV','FIGURE','SECTION','ARTICLE'].includes(container.tagName)) break;
+        container = container.parentElement;
+      }
+      if (!container || container === iDoc.body) return;
+      if (jaProcessados.has(container)) return;
+      jaProcessados.add(container);
+
+      const anterior = container.previousElementSibling;
+      const posterior = container.nextElementSibling;
+
+      let pTitulo = null;
+      if (anterior && textoLimpo(anterior) !== '') {
+        const t = anterior.textContent.trim().toLowerCase();
+        const tagOk = /^(P|H[1-6]|DIV)$/.test(anterior.tagName);
+        if (tagOk && !anterior.querySelector('img') && !t.startsWith('fonte')) pTitulo = anterior;
+      }
+
+      let pFonte = null;
+      if (posterior && textoLimpo(posterior) !== '') {
+        if (posterior.textContent.trim().toLowerCase().startsWith('fonte')) pFonte = posterior;
+      }
+
+      aplicarGrupo(container, pTitulo, pFonte);
+      ok++;
+    });
+
+    status.textContent = ok > 0
+      ? `✅ ${ok} imagem(ns) centralizada(s)!`
+      : '⚠️ Nenhuma imagem processada.\nDica: selecione o bloco (título + imagem + fonte) antes de clicar.';
   });
 
   // ── Espaçar parágrafos (página toda) ─────────────────────────────────────
@@ -328,7 +518,7 @@
     }
   });
 
-  // ── Texto → Sanfona ───────────────────────────────────────────────────────
+  // ── Texto → Sanfona / Bloco interativo ────────────────────────────────────
   document.getElementById('btn-texto-sanfona').addEventListener('click', async () => {
     const iDoc = getIframeDoc();
     if (!iDoc) { status.textContent = '⚠️ Iframe não encontrado.'; return; }
@@ -343,7 +533,6 @@
 
     const range = selection.getRangeAt(0);
 
-    // Coleta os <p> dentro da seleção que não são brancos
     const paragrafos = [...iDoc.querySelectorAll('p')]
       .filter(p => range.intersectsNode(p) && !ehParagrafoBranco(p));
 
@@ -352,40 +541,51 @@
       return;
     }
 
-    // Extrai título e conteúdo de cada parágrafo
-    // Regra: texto antes do primeiro ":" é o título, o resto é o conteúdo
-    // Se não houver ":", usa IA como fallback (se chave estiver configurada)
     const itens = [];
     const semDoisPontos = [];
 
     paragrafos.forEach((p, idx) => {
       const texto = p.textContent.trim();
-      const pos   = texto.indexOf(':');
 
-      if (pos > 0 && pos < 80) {
-        // Tem ":" em posição razoável de título
-        const titulo   = texto.slice(0, pos).trim();
-        const conteudo = texto.slice(pos + 1).trim();
-        // Capitaliza primeira letra do conteúdo
-        const conteudoCap = conteudo.charAt(0).toUpperCase() + conteudo.slice(1);
-        itens.push({ idx, titulo, conteudo: conteudoCap, p });
+      // ── Separador 1: ":" dentro dos primeiros 80 chars ───────────────────
+      const posColon = texto.indexOf(':');
+
+      // ── Separador 2: " – " ou " - " (travessão/hífen com espaços) ────────
+      const matchTraco = texto.match(/^(.{1,80}?)\s[–\-]\s([\s\S]*)$/);
+      const posTraco   = matchTraco ? matchTraco[1].length : -1;
+
+      if (posColon > 0 && posColon < 80 && (posTraco < 0 || posColon <= posTraco)) {
+        const titulo   = capitalizar(texto.slice(0, posColon).trim());
+        const conteudo = capitalizar(texto.slice(posColon + 1).trim());
+        itens.push({ idx, titulo, conteudo, p });
+
+      } else if (posTraco >= 0) {
+        const titulo   = capitalizar(matchTraco[1].trim());
+        const conteudo = capitalizar(matchTraco[2].trim());
+        itens.push({ idx, titulo, conteudo, p });
+
       } else {
-        // Sem ":" claro — marca para fallback com IA
         semDoisPontos.push({ idx, texto, p });
-        itens.push({ idx, titulo: null, conteudo: texto, p });
+        itens.push({ idx, titulo: null, conteudo: capitalizar(texto), p });
       }
     });
 
-    // Se há parágrafos sem ":" e há chave de API, usa IA para identificar títulos
     if (semDoisPontos.length > 0) {
       const apiKey      = apiInput.value.trim();
       const apiProvider = apiSelect.value;
 
       if (apiKey) {
-        status.textContent = `⏳ Identificando títulos via IA para ${semDoisPontos.length} parágrafo(s) sem ":"...`;
+        status.textContent = `⏳ Identificando títulos via IA para ${semDoisPontos.length} parágrafo(s) sem separador...`;
+
+        // Decodifica textos antes de enviar para a IA (remove %2F, %2C etc.)
+        function decodeTexto(str) {
+          let prev = null, curr = str || '';
+          while (curr !== prev) { prev = curr; curr = curr.replace(/%[0-9A-Fa-f]{2}/g, t => { try { return decodeURIComponent(t); } catch(e) { return t; } }); }
+          return curr;
+        }
 
         const textoParaIA = semDoisPontos.map((item, i) =>
-          `[${i+1}] ${item.texto}`
+          `[${i+1}] ${decodeTexto(item.texto)}`
         ).join('\n\n');
 
         const prompt = `Analise os textos abaixo e identifique o título de cada um.
@@ -407,16 +607,14 @@ ${textoParaIA}`;
             if (!item) return;
             const globalItem = itens.find(it => it.idx === item.idx);
             if (globalItem) {
-              globalItem.titulo = titulo;
-              // Remove o título do início do conteúdo se estiver lá
+              globalItem.titulo = capitalizar(titulo);
               if (globalItem.conteudo.toLowerCase().startsWith(titulo.toLowerCase())) {
                 globalItem.conteudo = globalItem.conteudo.slice(titulo.length).replace(/^[\s:]+/, '').trim();
-                globalItem.conteudo = globalItem.conteudo.charAt(0).toUpperCase() + globalItem.conteudo.slice(1);
+                globalItem.conteudo = capitalizar(globalItem.conteudo);
               }
             }
           });
         } catch (e) {
-          // IA falhou — usa o texto completo como conteúdo e "Item N" como título
           semDoisPontos.forEach((item, i) => {
             const globalItem = itens.find(it => it.idx === item.idx);
             if (globalItem && !globalItem.titulo) {
@@ -426,7 +624,6 @@ ${textoParaIA}`;
           status.textContent += `\n⚠️ IA não respondeu — títulos genéricos usados.`;
         }
       } else {
-        // Sem chave de API — usa "Item N" como título
         semDoisPontos.forEach((item, i) => {
           const globalItem = itens.find(it => it.idx === item.idx);
           if (globalItem && !globalItem.titulo) globalItem.titulo = `Item ${i + 1}`;
@@ -434,15 +631,24 @@ ${textoParaIA}`;
       }
     }
 
-    // Gera os blocos do tipo selecionado
     const tipoBloco = document.getElementById('rz-bloco-tipo')?.value || 'I-ZSANFONA';
     const labelBloco = { 'I-ZSANFONA': 'Sanfona', 'I-LISTA-VERTICAL': 'Lista Vertical', 'I-ABA': 'Aba' }[tipoBloco] || 'Sanfona';
 
     status.textContent = `⏳ Gerando ${itens.length} bloco(s) ${labelBloco}...`;
 
+    // Função de decode robusto reutilizável
+    function decodeRobustSanfona(str) {
+      let prev = null, curr = str || '';
+      while (curr !== prev) { prev = curr; curr = curr.replace(/%[0-9A-Fa-f]{2}/g, t => { try { return decodeURIComponent(t); } catch(e) { return t; } }); }
+      return curr;
+    }
+
     const blocosSanfona = itens.map(({ titulo, conteudo }) => {
-      const tituloEnc   = encodeURIComponent(titulo);
-      const conteudoEnc = encodeURI(`<p>${conteudo}</p>`);
+      const tituloLimpo   = decodeRobustSanfona(titulo || '');
+      const conteudoLimpo = decodeRobustSanfona(conteudo || '');
+      // encodeURIComponent encoda "/" como %2F — usar encodeURI que preserva /
+      const tituloEnc   = encodeURI(tituloLimpo);
+      const conteudoEnc = encodeURI(`<p>${conteudoLimpo}</p>`);
       const json        = `{"titulo":"${tituloEnc}","conteudo":"${conteudoEnc}"}`;
 
       const div        = iDoc.createElement('div');
@@ -452,7 +658,6 @@ ${textoParaIA}`;
       return div;
     });
 
-    // Guarda para desfazer
     const fragmentoOriginal = range.cloneContents();
     backups.push({
       tipo:    'sanfona',
@@ -461,15 +666,135 @@ ${textoParaIA}`;
       blocos:  blocosSanfona,
     });
 
-    // Substitui a seleção pelos blocos
     range.deleteContents();
-    // Insere em ordem reversa usando insertNode (insere sempre no início do range)
     for (let i = blocosSanfona.length - 1; i >= 0; i--) {
       range.insertNode(blocosSanfona[i]);
     }
 
     selection.removeAllRanges();
     status.textContent = `✅ ${itens.length} bloco(s) ${labelBloco} gerado(s)!${semDoisPontos.length > 0 ? `\n  (${semDoisPontos.length} título(s) identificado(s) via IA ou gerados automaticamente)` : ''}`;
+  });
+
+
+  // ── Formatar listas (une título + parágrafo em "Título: conteúdo") ─────────
+  document.getElementById('btn-formatar-lista').addEventListener('click', () => {
+    const iDoc = getIframeDoc();
+    if (!iDoc) { status.textContent = '⚠️ Iframe não encontrado.'; return; }
+
+    const iWin      = iDoc.defaultView || iDoc.parentWindow;
+    const selection = iWin.getSelection();
+
+    if (!selection || selection.rangeCount === 0 || selection.toString().trim() === '') {
+      status.textContent = '⚠️ Selecione o conteúdo no editor antes de clicar.';
+      return;
+    }
+
+    const range = selection.getRangeAt(0);
+
+    // Texto limpo de um elemento (sem &nbsp;)
+    function txt(el) {
+      return (el.textContent || '').replace(/\u00A0/g, ' ').trim();
+    }
+
+    // Extrai o texto de um <ul> com um único <li> (título em lista)
+    function txtUlSimples(el) {
+      if (el.tagName !== 'UL') return null;
+      const lis = el.querySelectorAll('li');
+      if (lis.length !== 1) return null;
+      const t = txt(lis[0]);
+      return t || null;
+    }
+
+    // Diz se um elemento é candidato a título:
+    //   - <ul> com exatamente 1 <li> (texto curto, sem ser claramente um parágrafo longo)
+    //   - <p> cujo texto é curto (≤ 80 chars) OU que contém <strong>/<b> cobrindo todo o texto
+    function ehTitulo(el) {
+      if (el.tagName === 'UL') {
+        const t = txtUlSimples(el);
+        return t !== null && t.length <= 120;
+      }
+      if (el.tagName === 'P') {
+        const t = txt(el);
+        if (!t) return false;
+        // Parágrafo curto (≤ 80 chars) sem "." no meio → provavelmente título
+        if (t.length <= 80 && !t.slice(0, -1).includes('.')) return true;
+        // Ou o texto inteiro está dentro de um <strong>/<b>
+        const strong = el.querySelector('strong, b');
+        if (strong) {
+          const ts = (strong.textContent || '').replace(/\u00A0/g, ' ').trim();
+          const resto = t.replace(ts, '').replace(/[\s:]/g, '');
+          if (resto === '') return true;
+        }
+      }
+      return false;
+    }
+
+    // Diz se um elemento é conteúdo (parágrafo com texto real)
+    function ehConteudo(el) {
+      return el.tagName === 'P' && txt(el).length > 0;
+    }
+
+    // Coleta todos os p e ul na seleção (em ordem de documento)
+    const todosEls = [...iDoc.querySelectorAll('p, ul')]
+      .filter(el => {
+        if (!range.intersectsNode(el)) return false;
+        if (el.closest('[data-interaction="true"]')) return false;
+        if (el.closest('table')) return false;
+        // Exclui <p> filho de <li> quando o <ul> pai também está na seleção
+        if (el.tagName === 'P' && el.closest('ul') && range.intersectsNode(el.closest('ul'))) return false;
+        return txt(el).length > 0;
+      });
+
+    if (todosEls.length === 0) {
+      status.textContent = '⚠️ Nenhum elemento encontrado na seleção.';
+      return;
+    }
+
+    // Percorre a lista procurando pares título → conteúdo
+    const pares   = []; // { tituloEl, conteudoEl, tituloTxt, conteudoTxt }
+    const isolados = []; // elementos que não formaram par
+
+    let i = 0;
+    while (i < todosEls.length) {
+      const el    = todosEls[i];
+      const prox  = todosEls[i + 1] || null;
+
+      if (ehTitulo(el) && prox && ehConteudo(prox)) {
+        const tituloTxt  = (el.tagName === 'UL' ? txtUlSimples(el) : txt(el)).replace(/:$/, '').trim();
+        const conteudoTxt = txt(prox);
+        pares.push({ tituloEl: el, conteudoEl: prox, tituloTxt, conteudoTxt });
+        i += 2;
+      } else {
+        isolados.push(el);
+        i++;
+      }
+    }
+
+    if (pares.length === 0) {
+      status.textContent = `⚠️ Nenhum par título+conteúdo encontrado na seleção.\n(${todosEls.length} elemento(s) analisado(s))`;
+      return;
+    }
+
+    // Para cada par: cria um <p> unificado e remove os dois originais
+    const alteracoes = [];
+    pares.forEach(({ tituloEl, conteudoEl, tituloTxt, conteudoTxt }) => {
+      const pNovo = iDoc.createElement('p');
+      pNovo.innerHTML = `<strong>${tituloTxt}:</strong> ${conteudoTxt}`;
+
+      const pai = tituloEl.parentNode;
+      pai.insertBefore(pNovo, tituloEl);
+      pai.removeChild(tituloEl);
+      if (conteudoEl.parentNode) conteudoEl.parentNode.removeChild(conteudoEl);
+
+      alteracoes.push({ pNovo, tituloEl, conteudoEl, pai });
+    });
+
+    // Registra para desfazer
+    backups.push({ tipo: 'formatar-lista', alteracoes });
+
+    selection.removeAllRanges();
+    const aviso = isolados.length > 0 ? `\n  (${isolados.length} elemento(s) sem par ignorado(s))` : '';
+    status.textContent = `✅ ${pares.length} par(es) formatado(s)!${aviso}`;
   });
 
   // ── Formatar links ────────────────────────────────────────────────────────
@@ -508,17 +833,10 @@ ${textoParaIA}`;
   });
 
   // ══════════════════════════════════════════════════════════════════════════
-  // ── IMAGEM → TABELA (IA com visão) ────────────────────────────────────════
+  // ── IMAGEM → TABELA (IA com visão) ────────────────────────────────════
   // ══════════════════════════════════════════════════════════════════════════
 
-  /**
-   * Converte uma imagem em base64 data URI usando canvas.
-   * Aceita o elemento <img> do DOM diretamente (evita CORS do fetch).
-   * Se o elemento já estiver carregado, desenha direto no canvas.
-   * Se falhar (tainted canvas), recarrega a imagem com crossOrigin.
-   */
   async function imagemParaBase64(imgEl) {
-    // Tenta desenhar diretamente o <img> já carregado no DOM
     function desenharNoCanvas(img) {
       const canvas = document.createElement('canvas');
       canvas.width  = img.naturalWidth  || img.width;
@@ -528,13 +846,11 @@ ${textoParaIA}`;
       return canvas.toDataURL('image/png');
     }
 
-    // Estratégia 1: desenhar direto (funciona se same-origin ou CORS permitido)
     try {
       const resultado = desenharNoCanvas(imgEl);
       if (resultado && resultado.length > 100) return resultado;
-    } catch (_) { /* tainted canvas — tenta fallback */ }
+    } catch (_) { /* tainted canvas */ }
 
-    // Estratégia 2: recarregar a imagem com crossOrigin="anonymous"
     const url = imgEl.getAttribute('src') || imgEl.src;
     return new Promise((resolve, reject) => {
       const img = new Image();
@@ -547,21 +863,15 @@ ${textoParaIA}`;
         }
       };
       img.onerror = () => reject(new Error('Não foi possível carregar a imagem. Verifique se a URL é válida.'));
-      // Adiciona timestamp para evitar cache sem CORS header
       const sep = url.includes('?') ? '&' : '?';
       img.src = url + sep + '_t=' + Date.now();
     });
   }
 
-  /**
-   * Chama a API com suporte a imagem (visão/multimodal).
-   * Envia a imagem como base64 junto com o prompt de texto.
-   */
   async function chamarAPIComImagem(apiKey, apiProvider, prompt, imagemBase64, timeoutMs = 120000) {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
 
-    // Separa o mime type e os dados base64
     const [prefixo, dados] = imagemBase64.split(',');
     const mimeType = prefixo.match(/:(.*?);/)?.[1] || 'image/png';
 
@@ -585,8 +895,18 @@ ${textoParaIA}`;
           }
         );
         clearTimeout(timer);
-        if (resp.status === 429) throw { tipo: 'rate_limit', espera: 20 };
-        if (!resp.ok) { const err = await resp.json().catch(() => ({})); throw new Error(err?.error?.message || `Erro HTTP ${resp.status}`); }
+        if (!resp.ok) {
+          const errBody = await resp.json().catch(() => ({}));
+          const errMsg = errBody?.error?.message || errBody?.error?.status || resp.statusText || 'Erro desconhecido';
+          if (resp.status === 429) {
+            const retryStr = errBody?.error?.details?.find?.(d => d.retryDelay)?.retryDelay || '';
+            let espera = 30;
+            if (retryStr.endsWith('m'))      espera = parseInt(retryStr) * 60;
+            else if (retryStr.endsWith('s')) espera = Math.max(10, parseInt(retryStr));
+            throw { tipo: 'rate_limit', espera };
+          }
+          throw new Error(`[HTTP ${resp.status}] ${errMsg}`);
+        }
         const data = await resp.json();
         return data?.candidates?.[0]?.content?.parts?.map(p => p.text).join('').trim() || '';
 
@@ -622,7 +942,6 @@ ${textoParaIA}`;
         return data?.content?.[0]?.text?.trim() || '';
 
       } else {
-        // ChatGPT (OpenAI) — usa URL da imagem diretamente (não base64)
         const resp = await fetch('https://api.openai.com/v1/chat/completions', {
           method: 'POST',
           signal: controller.signal,
@@ -641,14 +960,21 @@ ${textoParaIA}`;
           }),
         });
         clearTimeout(timer);
-        if (resp.status === 429) { const r = parseInt(resp.headers.get('Retry-After') || '15', 10); throw { tipo: 'rate_limit', espera: r + 2 }; }
-        if (!resp.ok) { const err = await resp.json().catch(() => ({})); throw new Error(err?.error?.message || `Erro HTTP ${resp.status}`); }
+        if (!resp.ok) {
+          const errBody = await resp.json().catch(() => ({}));
+          const errMsg = errBody?.error?.message || errBody?.error?.code || resp.statusText || 'Erro desconhecido';
+          if (resp.status === 429) {
+            const r = Math.max(15, parseInt(resp.headers.get('Retry-After') || '30', 10));
+            throw { tipo: 'rate_limit', espera: r };
+          }
+          throw new Error(`[HTTP ${resp.status}] ${errMsg}`);
+        }
         const data = await resp.json();
         return data?.choices?.[0]?.message?.content?.trim() || '';
       }
     } catch (e) {
       clearTimeout(timer);
-      if (e.name === 'AbortError') throw new Error('⏱️ Timeout — tente novamente.');
+      if (e.name === 'AbortError') throw new Error('⏱️ Timeout — a imagem pode ser grande demais. Tente comprimir antes.');
       throw e;
     }
   }
@@ -666,29 +992,23 @@ ${textoParaIA}`;
     const iDoc = getIframeDoc();
     if (!iDoc) { status.textContent = '⚠️ Iframe do editor não encontrado.'; return; }
 
-    // Encontra a imagem selecionada — tenta 3 estratégias:
-    // 1. Imagem dentro da seleção atual
-    // 2. Imagem clicada (cursor dentro de <p> com <img>)
     const iWin      = iDoc.defaultView || iDoc.parentWindow;
     const selection = iWin.getSelection();
     let pImagem = null;
     let imgEl   = null;
 
-    // Estratégia 1: seleção contém <p> com <img>
     if (selection && selection.rangeCount > 0) {
       const range = selection.getRangeAt(0);
       const container = range.startContainer.nodeType === 1
         ? range.startContainer
         : range.startContainer.parentElement;
 
-      // Verifica se o container é ou está dentro de um <p> com <img>
       const pCandidate = container.closest ? container.closest('p') : null;
       if (pCandidate) {
         const img = pCandidate.querySelector('img[src]');
         if (img) { pImagem = pCandidate; imgEl = img; }
       }
 
-      // Se não achou, procura <p> com <img> que intersecta a seleção
       if (!pImagem) {
         const todosParagrafos = [...iDoc.querySelectorAll('p')];
         for (const p of todosParagrafos) {
@@ -721,7 +1041,33 @@ ${textoParaIA}`;
       return;
     }
 
-    status.textContent = '⏳ Enviando imagem para a IA analisar a tabela...';
+    const tamanhoKB = Math.round((imagemBase64.length * 3 / 4) / 1024);
+    const tamanhoMB = (tamanhoKB / 1024).toFixed(2);
+    status.textContent = `🔍 Imagem: ${imgEl.naturalWidth || imgEl.width}×${imgEl.naturalHeight || imgEl.height}px — ${tamanhoKB > 1024 ? tamanhoMB + ' MB' : tamanhoKB + ' KB'}`;
+
+    const MAX_LADO   = 1600;
+    const MAX_BYTES  = 4 * 1024 * 1024;
+    const bytesReais = Math.round(imagemBase64.length * 3 / 4);
+
+    if (imgEl.naturalWidth > MAX_LADO || imgEl.naturalHeight > MAX_LADO || bytesReais > MAX_BYTES) {
+      try {
+        const canvas  = document.createElement('canvas');
+        const escala  = Math.min(MAX_LADO / (imgEl.naturalWidth || imgEl.width), MAX_LADO / (imgEl.naturalHeight || imgEl.height), 1);
+        canvas.width  = Math.round((imgEl.naturalWidth  || imgEl.width)  * escala);
+        canvas.height = Math.round((imgEl.naturalHeight || imgEl.height) * escala);
+        canvas.getContext('2d').drawImage(imgEl, 0, 0, canvas.width, canvas.height);
+        const comprimida = canvas.toDataURL('image/jpeg', 0.85);
+        const novoKB = Math.round((comprimida.length * 3 / 4) / 1024);
+        imagemBase64 = comprimida;
+        status.textContent += `\n🗜️ Comprimida → ${canvas.width}×${canvas.height}px — ${novoKB > 1024 ? (novoKB/1024).toFixed(2) + ' MB' : novoKB + ' KB'}`;
+      } catch (eComp) {
+        status.textContent += '\n⚠️ Não foi possível comprimir — enviando original.';
+      }
+    }
+
+    await sleep(400);
+
+    status.textContent += '\n⏳ Enviando para a IA...';
 
     const prompt = `Analise esta imagem que contém uma tabela e converta-a em HTML.
 
@@ -739,37 +1085,35 @@ REGRAS OBRIGATÓRIAS:
 10. Retorne SOMENTE a tag <table>...</table>, nada mais.`;
 
     let htmlTabela;
-    try {
-      htmlTabela = await chamarAPIComImagem(apiKey, apiProvider, prompt, imagemBase64);
-    } catch (e) {
-      if (e && e.tipo === 'rate_limit') {
-        status.textContent = `⏳ Rate limit — aguardando ${e.espera}s...`;
-        await sleep(e.espera * 1000);
-        try {
-          htmlTabela = await chamarAPIComImagem(apiKey, apiProvider, prompt, imagemBase64);
-        } catch (e2) {
-          status.textContent = `❌ Erro na API: ${e2.message || 'Verifique sua chave.'}`;
+    let tentativa = 0;
+    while (true) {
+      tentativa++;
+      try {
+        htmlTabela = await chamarAPIComImagem(apiKey, apiProvider, prompt, imagemBase64);
+        break;
+      } catch (e) {
+        if (e && e.tipo === 'rate_limit') {
+          const espera = Math.max(10, e.espera || 30);
+          status.textContent = `⏳ Rate limit (tentativa ${tentativa}) — aguardando ${espera}s...`;
+          await sleep(espera * 1000);
+        } else {
+          const msg = e instanceof Error ? e.message : (e.message || JSON.stringify(e));
+          status.textContent = `❌ Erro na API: ${msg || 'Erro desconhecido'}`;
           return;
         }
-      } else {
-        status.textContent = `❌ Erro na API: ${e.message || 'Verifique sua chave.'}`;
-        return;
       }
     }
 
-    // Limpa possíveis wrappers de markdown
     htmlTabela = htmlTabela
       .replace(/^```html?\s*/i, '')
       .replace(/```\s*$/i, '')
       .trim();
 
-    // Valida que contém <table>
     if (!/<table[\s>]/i.test(htmlTabela)) {
       status.textContent = '❌ A IA não retornou uma tabela válida.\nResposta: ' + htmlTabela.substring(0, 200);
       return;
     }
 
-    // Extrai apenas a tabela (remove qualquer texto antes/depois)
     const matchTabela = htmlTabela.match(/<table[\s\S]*<\/table>/i);
     if (!matchTabela) {
       status.textContent = '❌ Não foi possível extrair a tabela da resposta da IA.';
@@ -777,7 +1121,6 @@ REGRAS OBRIGATÓRIAS:
     }
     htmlTabela = matchTabela[0];
 
-    // Cria os elementos no iDoc
     const pAntes  = iDoc.createElement('p');
     pAntes.innerHTML = '&nbsp;';
 
@@ -793,7 +1136,6 @@ REGRAS OBRIGATÓRIAS:
       return;
     }
 
-    // Salva para desfazer
     const pai     = pImagem.parentNode;
     const proximo = pImagem.nextSibling;
     backupsTabelas.push({
@@ -803,7 +1145,6 @@ REGRAS OBRIGATÓRIAS:
       novosEls: [pAntes, tabelaEl, pDepois],
     });
 
-    // Substitui a imagem pela tabela
     pai.insertBefore(pAntes, pImagem);
     pai.insertBefore(tabelaEl, pImagem);
     pai.insertBefore(pDepois, pImagem);
@@ -979,11 +1320,362 @@ ${textoLote}`;
 
   function sleep(ms) { return new Promise(r => setTimeout(r, ms)); }
 
+
+  // ══════════════════════════════════════════════════════════════════════════
+  // ── GERAR QUESTÕES (a partir de texto colado) ─────────────────────────────
+  // ══════════════════════════════════════════════════════════════════════════
+
+  const btnGerarQ    = document.getElementById('btn-gerar-questoes');
+  const wrapQ        = document.getElementById('rz-questoes-wrap');
+  const textareaQ    = document.getElementById('rz-questoes-texto');
+  const btnGerarOk   = document.getElementById('btn-gerar-questoes-ok');
+  const btnGerarCanc = document.getElementById('btn-gerar-questoes-cancelar');
+
+  // Abre/fecha o painel de textarea
+  btnGerarQ.addEventListener('click', () => {
+    const aberto = wrapQ.style.display === 'block';
+    wrapQ.style.display = aberto ? 'none' : 'block';
+    if (!aberto) textareaQ.focus();
+  });
+  btnGerarCanc.addEventListener('click', () => {
+    wrapQ.style.display = 'none';
+  });
+
+  // ── Ctrl+B no textarea: envolve seleção em **negrito** ───────────────────
+  textareaQ.addEventListener('keydown', e => {
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'b') {
+      e.preventDefault();
+      const start = textareaQ.selectionStart;
+      const end   = textareaQ.selectionEnd;
+      const val   = textareaQ.value;
+      const sel   = val.slice(start, end);
+      if (!sel) return;
+      // Toggle: se já está em **, remove; senão, adiciona
+      if (sel.startsWith('**') && sel.endsWith('**') && sel.length > 4) {
+        const inner = sel.slice(2, -2);
+        textareaQ.value = val.slice(0, start) + inner + val.slice(end);
+        textareaQ.setSelectionRange(start, start + inner.length);
+      } else {
+        const novo = `**${sel}**`;
+        textareaQ.value = val.slice(0, start) + novo + val.slice(end);
+        textareaQ.setSelectionRange(start + 2, start + 2 + sel.length);
+      }
+    }
+  });
+
+  // ── Parser de questões ───────────────────────────────────────────────────
+  /**
+   * Recebe o texto bruto colado e retorna array de questões:
+   * [{ enunciado, conteudo, alternativas: [{letra, texto, correta}] }]
+   *
+   * Regras:
+   *  - Questão começa com linha que inicia com dígito + espaço (ex: "1 ", "2 ")
+   *  - Alternativas: linha que começa com "a)" / "b)" / "c)" / "d)" (com ou sem espaço)
+   *  - Conteúdo (I-, II-, III-, "(   )"): entre o enunciado e as alternativas
+   *  - Correta: alternativa com "( x )" / "( X )" OU envolta em **...**
+   */
+  function parsearQuestoes(textoRaw) {
+    // Normaliza quebras de linha
+    const linhas = textoRaw.replace(/\r\n/g, '\n').replace(/\r/g, '\n').split('\n');
+
+    // Divide em blocos de questão (começa com dígito + espaço ou dígito + ponto)
+    const blocos = [];
+    let atual = [];
+    for (const linha of linhas) {
+      if (/^\d+[\s\.\)]/.test(linha.trim()) && atual.length > 0) {
+        blocos.push(atual);
+        atual = [linha];
+      } else {
+        atual.push(linha);
+      }
+    }
+    if (atual.length > 0) blocos.push(atual);
+
+    return blocos.map(bloco => parsearBloco(bloco)).filter(Boolean);
+  }
+
+  function parsearBloco(linhas) {
+    // Remove linhas vazias do início e fim
+    while (linhas.length && !linhas[0].trim()) linhas.shift();
+    while (linhas.length && !linhas[linhas.length - 1].trim()) linhas.pop();
+    if (!linhas.length) return null;
+
+    // Regex de alternativa: começa com a) b) c) d) (com variações de espaço/parêntese)
+    // Remove ** do início antes de testar (negrito pode vir antes da letra)
+    const reAlt = /^([a-d])\s*[\)\.\-]\s*/i;
+    function linhaEhAlt(l) { return reAlt.test(l.trim().replace(/^\*\*/, '')); }
+
+    // Separa linhas em: enunciado-bloco, conteudo-bloco, alternativas-bloco
+    const altIdx = linhas.findIndex(l => linhaEhAlt(l));
+    const linhasAntesAlt = altIdx >= 0 ? linhas.slice(0, altIdx) : linhas;
+    const linhasAlt      = altIdx >= 0 ? linhas.slice(altIdx)    : [];
+
+    // Dentro das linhas antes das alternativas:
+    // - enunciado = tudo até a primeira linha de conteúdo (I-, II-, "(  )")
+    const reConteudo = /^(I{1,3}V?|IV|VI{0,3})[–\-\s]|^\(\s/;
+    const contIdx = linhasAntesAlt.findIndex(l => reConteudo.test(l.trim()));
+
+    let enunciadoLinhas, conteudoLinhas;
+    if (contIdx >= 0) {
+      enunciadoLinhas = linhasAntesAlt.slice(0, contIdx);
+      conteudoLinhas  = linhasAntesAlt.slice(contIdx);
+    } else {
+      enunciadoLinhas = linhasAntesAlt;
+      conteudoLinhas  = [];
+    }
+
+    // Monta enunciado: remove número inicial, junta linhas
+    let enunciado = enunciadoLinhas.map(l => l.trim()).filter(l => l).join(' ');
+    // Remove "1 ", "2 " do início
+    enunciado = enunciado.replace(/^\d+[\s\.\)]+/, '').trim();
+    // Remove marcações **bold** do enunciado (não se aplica aqui)
+    enunciado = enunciado.replace(/\*\*([^*]+)\*\*/g, '$1');
+
+    // Monta conteúdo: junta linhas como HTML
+    const conteudoHtml = conteudoLinhas
+      .map(l => l.trim())
+      .filter(l => l)
+      .map(l => {
+        // Remove marcações ** do conteúdo também
+        l = l.replace(/\*\*([^*]+)\*\*/g, '$1');
+        return `<p>${l}</p>`;
+      })
+      .join('\n');
+
+    // Monta alternativas
+    // Agrupa linhas de alternativa (uma alt pode ter continuação na linha seguinte)
+    const alternativas = [];
+    let altAtual = null;
+    for (const linha of linhasAlt) {
+      // Remove ** do início antes de parsear (negrito pode preceder a letra)
+      const linhaNorm = linha.trim().replace(/^\*\*/, '');
+      const m = linhaNorm.match(/^([a-d])\s*[\)\.\-]\s*(.*)/i);
+      if (m) {
+        if (altAtual) alternativas.push(altAtual);
+        // Preserva linha original para detectar ** no início/fim
+        altAtual = { letra: m[1].toLowerCase(), texto: m[2].trim(), linhaOriginal: linha.trim() };
+      } else if (altAtual && linha.trim()) {
+        altAtual.texto += ' ' + linha.trim();
+      }
+    }
+    if (altAtual) alternativas.push(altAtual);
+
+    // Detecta a correta em cada alternativa
+    const altsProcessadas = alternativas.map(alt => {
+      let texto  = alt.texto;
+      let correta = false;
+      const linhaOrig = alt.linhaOriginal || '';
+
+      // Padrão 1: ( x ) ou ( X ) em qualquer lugar
+      if (/\(\s*[xX]\s*\)/.test(texto)) {
+        correta = true;
+        texto = texto.replace(/\(\s*[xX]\s*\)/g, '(   )').trim();
+      }
+
+      // Padrão 2a: ** envolvendo o texto da alternativa inteira (ex: **a) ... **)
+      // Detectado na linha original: começa ou termina com **
+      if (/^\*\*/.test(linhaOrig) || /\*\*\s*$/.test(linhaOrig)) {
+        correta = true;
+      }
+
+      // Padrão 2b: ** dentro do texto da alternativa (ex: **(   ) Texto**)
+      if (/\*\*.*\*\*/.test(texto)) {
+        correta = true;
+        texto = texto.replace(/\*\*([^*]+)\*\*/g, '$1').trim();
+      }
+
+      // Remove ** residuais do texto
+      texto = texto.replace(/\*\*/g, '').trim();
+
+      // Formata: "a)   Texto..." → remove espaços extras após parênteses
+      texto = texto.replace(/\(\s+\)/g, '(   )').trim();
+
+      return { letra: alt.letra, texto, correta };
+    });
+
+    return { enunciado, conteudoHtml, alternativas: altsProcessadas };
+  }
+
+  /**
+   * Converte uma questão parseada em bloco Q-QUESTION para o Realize.
+   */
+  function gerarBlocoQuestao(questao, numero) {
+    const { enunciado, conteudoHtml, alternativas } = questao;
+
+    const enunciadoEnc = encodeURIComponent(`${numero} ${enunciado}`);
+    const conteudoEnc  = encodeURIComponent(conteudoHtml || '');
+
+    const altsJson = alternativas.map(a => {
+      const letra    = a.letra;
+      const altTexto = encodeURIComponent(`${letra})   ${a.texto}`);
+      const feedback = encodeURIComponent(a.correta ? 'Muito bem! Está bem atento aos estudos!' : 'Continue tentando!');
+      return `{"correct":"${a.correta ? '1' : '0'}","alternativa":"${altTexto}","feedback":"${feedback}"}`;
+    }).join(',');
+
+    return `{"enunciado":"${enunciadoEnc}","conteudo":"${conteudoEnc}","alternativas":[${altsJson}]}`;
+  }
+
+  // ── Botão Gerar blocos (via IA) ──────────────────────────────────────────────
+  btnGerarOk.addEventListener('click', async () => {
+    const iDoc = getIframeDoc();
+    if (!iDoc) { status.textContent = '⚠️ Iframe do editor não encontrado.'; return; }
+
+    const textoRaw = textareaQ.value.trim();
+    if (!textoRaw) { status.textContent = '⚠️ Cole o texto das questões antes de gerar.'; return; }
+    // Decodifica entidades URL (%2C → , / %3F → ? etc.) em múltiplas passagens
+    // até estabilizar (cobre %252C → %2C → , e casos similares)
+    function decodeRobust(str) {
+      let prev = null;
+      let curr = str;
+      while (curr !== prev) {
+        prev = curr;
+        curr = curr.replace(/%[0-9A-Fa-f]{2}/g, token => {
+          try { return decodeURIComponent(token); } catch (e) { return token; }
+        });
+      }
+      return curr;
+    }
+    const texto = decodeRobust(textoRaw);
+
+    const apiKey      = apiInput.value.trim();
+    const apiProvider = apiSelect.value;
+    if (!apiKey) { status.textContent = '⚠️ Cole sua chave de API no campo acima antes de continuar.'; return; }
+
+    status.textContent = '⏳ Analisando questões via IA...';
+
+    const prompt = `Você é um parser de questões de múltipla escolha. Analise o texto abaixo e retorne um JSON array.
+
+REGRAS:
+1. Cada questão vira um objeto no array.
+2. "enunciado": apenas o texto principal da questão. Remova o número inicial (ex: "1 "). NÃO inclua afirmativas I/II/III, parênteses V/F, FONTE, nem as alternativas.
+3. "conteudo": HTML do que fica entre o enunciado e as alternativas. Inclua:
+   - Linhas de FONTE (ex: "FONTE: COBRA, M. ...") → cada uma como <p>FONTE: ...</p>
+   - Afirmativas I-, II-, III- → cada uma como <p>I- texto</p>
+   - Linhas com "(   )" ou "( x )" → cada uma como <p>...</p>
+   - "Assinale a alternativa..." → como <p>Assinale a alternativa...</p>
+   Se não houver nada, retorne "".
+4. "alternativas": todas as alternativas. Podem vir em vários formatos — identifique as 4 opções de resposta independentemente do formato:
+   - Com letra: "a) Texto", "a. Texto"
+   - Com número: "1. Texto", "1) Texto" → converta: 1→a, 2→b, 3→c, 4→d
+   - Sem prefixo: linhas sequenciais que claramente são as opções de resposta (após o enunciado/conteúdo) → atribua a, b, c, d em ordem
+   Cada alternativa tem:
+   - "letra": "a", "b", "c" ou "d"
+   - "texto": texto da alternativa SEM letra/número/prefixo, SEM marcações **, SEM parênteses do tipo "(   )", "( x )", "(X)" — remova todos esses parênteses e retorne apenas o texto limpo da alternativa.
+   - "correta": true se a alternativa estiver marcada com ** ao redor OU contiver (x), ( x ), (X) ou ( X ), false caso contrário
+5. Retorne APENAS o JSON puro, sem markdown, sem explicações.
+
+Exemplo de saída:
+[{"enunciado":"Texto do enunciado.","conteudo":"<p>FONTE: AUTOR, A. Livro. Local: Ed, 2020.</p>\n<p>I- Afirmativa um.</p>\n<p>Assinale a alternativa CORRETA:</p>","alternativas":[{"letra":"a","texto":"(   ) Opção A","correta":false},{"letra":"b","texto":"(   ) Opção B","correta":true},{"letra":"c","texto":"(   ) Opção C","correta":false},{"letra":"d","texto":"(   ) Opção D","correta":false}]}]
+
+Texto das questões:
+${texto}`;
+
+    let questoes;
+    try {
+      const resposta = await chamarAPI(apiKey, apiProvider, prompt, 60000);
+      const limpo = resposta.replace(/^```json?\s*/i, '').replace(/```\s*$/i, '').trim();
+      questoes = JSON.parse(limpo);
+      if (!Array.isArray(questoes) || questoes.length === 0) throw new Error('Array vazio ou inválido');
+    } catch (e) {
+      status.textContent = `❌ Erro ao processar via IA:\n${e.message}\nTente novamente.`;
+      return;
+    }
+
+    status.textContent = `⏳ Gerando ${questoes.length} bloco(s)...`;
+
+    // Monta os blocos Q-QUESTION
+    const blocos = questoes.map((q, i) => {
+      // Usa encodeURI (não encodeURIComponent) para preservar vírgulas e outros chars comuns
+      // igual ao formato nativo do Realize — só encoda espaços e caracteres especiais reais
+      function rzEncode(str) {
+        return encodeURI(str || '').replace(/#/g, '%23');
+      }
+
+      const enunciadoEnc = rzEncode(`${i + 1} ${q.enunciado || ''}`);
+
+      // Adiciona parágrafo de espaçamento entre cada </p><p> do conteúdo
+      const conteudoEspacado = (q.conteudo || '')
+        .replace(/<\/p>\s*\n?\s*<p>/gi, '</p>\n<p>\u00A0</p>\n<p>');
+      const conteudoEnc = rzEncode(conteudoEspacado);
+
+      const altsJson = (q.alternativas || []).map(a => {
+        // Sanitização: remove parênteses ( x ), (   ), (  ) do texto da alternativa
+        // O Realize já tem parênteses visuais no layout — não precisamos incluí-los
+        const textoSanitizado = (a.texto || '')
+          .replace(/\(\s*[xX]\s*\)/g, '')   // remove ( x ) ( X )
+          .replace(/\(\s*\)/g, '')             // remove (   ) e variações
+          .trim();
+        const altTexto  = rzEncode(`${a.letra})   ${textoSanitizado}`);
+        const feedback  = rzEncode(a.correta ? 'Muito bem! Está bem atento aos estudos!' : 'Continue tentando!');
+        return `{"correct":"${a.correta ? '1' : '0'}","alternativa":"${altTexto}","feedback":"${feedback}"}`;
+      }).join(',');
+
+      const json = `{"enunciado":"${enunciadoEnc}","conteudo":"${conteudoEnc}","alternativas":[${altsJson}]}`;
+      const div  = iDoc.createElement('div');
+      div.className = 'Q-QUESTION';
+      div.setAttribute('data-interaction', 'true');
+      div.innerHTML = `<div>${json}</div>\nQuestão`;
+      return div;
+    });
+
+    // Insere no editor
+    const iWin = iDoc.defaultView || iDoc.parentWindow;
+    const sel  = iWin.getSelection();
+    let range;
+    if (sel && sel.rangeCount > 0) {
+      range = sel.getRangeAt(0);
+      range.collapse(false);
+    } else {
+      range = iDoc.createRange();
+      range.selectNodeContents(iDoc.body);
+      range.collapse(false);
+    }
+
+    backups.push({ tipo: 'questoes-coladas', blocos });
+
+    for (let i = blocos.length - 1; i >= 0; i--) {
+      range.insertNode(blocos[i]);
+    }
+
+    if (sel) sel.removeAllRanges();
+    wrapQ.style.display = 'none';
+    textareaQ.value = '';
+
+    const semCorreta = questoes.filter(q => !(q.alternativas || []).some(a => a.correta));
+    const avisoCorreta = semCorreta.length > 0 ? `\n⚠️ ${semCorreta.length} questão(ões) sem resposta marcada.` : '';
+    status.textContent = `✅ ${questoes.length} questão(ões) gerada(s)!${avisoCorreta}`;
+  });
+
   // ── Desfazer ──────────────────────────────────────────────────────────────
   document.getElementById('btn-desfazer').addEventListener('click', () => {
     let revertidos = 0;
 
-    // Desfaz imagem→tabela
+    if (backupsCentralizar.length > 0) {
+      const iDocUndo = getIframeDoc();
+      while (backupsCentralizar.length > 0) {
+        const snap = backupsCentralizar.pop();
+        try {
+          const doc = iDocUndo || snap.pai.ownerDocument;
+          if (snap.pImg && snap.pImgHtmlAnterior) {
+            const tmp = doc.createElement('div');
+            tmp.innerHTML = snap.pImgHtmlAnterior;
+            snap.pImg.replaceWith(tmp.firstChild);
+          }
+          if (snap.pTitulo && snap.pTituloHtmlAnterior) {
+            const tmp = doc.createElement('div');
+            tmp.innerHTML = snap.pTituloHtmlAnterior;
+            snap.pTitulo.replaceWith(tmp.firstChild);
+          }
+          if (snap.pFonte && snap.pFonteHtmlAnterior) {
+            const tmp = doc.createElement('div');
+            tmp.innerHTML = snap.pFonteHtmlAnterior;
+            snap.pFonte.replaceWith(tmp.firstChild);
+          }
+        } catch (e) { console.warn('Desfazer centralizar:', e); }
+        revertidos++;
+      }
+    }
+
     while (backupsTabelas.length > 0) {
       const { pOriginal, pai, proximo, novosEls } = backupsTabelas.pop();
       try {
@@ -1001,7 +1693,7 @@ ${textoLote}`;
           novosNos.forEach(n => { if (n.parentNode) n.parentNode.removeChild(n); });
           range.insertNode(fragmentoOriginal);
         } catch (e) { console.warn('Desfazer refs:', e); }
-      } else if (item.tipo === 'sanfona') {
+} else if (item.tipo === 'sanfona') {
         try {
           const { range, fragmentoOriginal, blocos } = item;
           blocos.forEach(b => { if (b.parentNode) b.parentNode.removeChild(b); });
