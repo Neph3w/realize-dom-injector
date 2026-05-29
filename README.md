@@ -6,9 +6,9 @@
 ![CORS](https://img.shields.io/badge/iframe-Cross--Origin-E53935?style=flat-square)
 ![Canvas](https://img.shields.io/badge/Canvas-API-E11D48?style=flat-square)
 ![DOM](https://img.shields.io/badge/DOM-Manipulation-4A7FC1?style=flat-square)
-![Gemini](https://img.shields.io/badge/Gemini-API-4285F4?style=flat-square&logo=google&logoColor=white)
-![Claude](https://img.shields.io/badge/Claude-API-D97706?style=flat-square)
-![OpenAI](https://img.shields.io/badge/OpenAI-API-10A37F?style=flat-square&logo=openai&logoColor=white)
+![Gemini](https://img.shields.io/badge/Gemini-2.5--flash-4285F4?style=flat-square&logo=google&logoColor=white)
+![Claude](https://img.shields.io/badge/Claude-sonnet--4--5-D97706?style=flat-square)
+![OpenAI](https://img.shields.io/badge/OpenAI-gpt--4o--mini-10A37F?style=flat-square&logo=openai&logoColor=white)
 ![Multimodal](https://img.shields.io/badge/Multimodal-AI%20Vision-7C3AED?style=flat-square)
 
 ## 📌 Descrição do Projeto
@@ -30,7 +30,8 @@ O script foi construído a partir da **engenharia reversa da plataforma**: anál
 - **URL Encoding/Decoding** — manipulação do formato proprietário de dados da plataforma (`encodeURI` vs `encodeURIComponent`), decode robusto em múltiplas passagens para textos com encoding duplo
 - **Multimodal AI (Vision)** — envio de imagens para modelos de visão via Gemini, Claude e GPT-4o
 - **Gemini API / Claude API / OpenAI API** — integração com múltiplos provedores de IA para texto e visão
-- **DOMParser** — parse de HTML externo em documento temporário para extração de conteúdo
+- **DOMParser** — parse de HTML externo em documento temporário para extração de conteúdo; também utilizado na importação de `.docx` via mammoth.js
+- **mammoth.js** — conversão de arquivos `.docx` para HTML no navegador, carregado dinamicamente via CDN
 - **Keyboard Event Interception** — captura de `Ctrl+B` dentro de `<textarea>` para toggle de marcação negrito
 
 ---
@@ -69,6 +70,10 @@ Textos copiados do editor da plataforma frequentemente chegam com encoding parci
 
 A conversão de texto corrido em blocos sanfona/aba/lista suporta múltiplos padrões de separação título/conteúdo presentes em diferentes origens de conteúdo: separador `:`, travessão ` – `, `<strong>` como título puro, `<strong>` inline com conteúdo no mesmo parágrafo, e `<ul><li>` como marcador de título. Casos não reconhecidos são enviados à IA para identificação do título.
 
+### 📄 Importação de .docx com Blocos Interativos
+
+A importação de Word utiliza **mammoth.js** para converter o `.docx` em HTML, que é então processado pelo script para detectar marcadores de bloco Realize no texto (ex: `"Destaque"`, `"Sanfona"`, `"Lista Vertical"`). O parser coleta o conteúdo entre o marcador de abertura e o de fechamento e monta o JSON proprietário da plataforma no formato correto — sem nenhuma interação do servidor, inteiramente no navegador.
+
 ---
 
 ## 📦 Funcionalidades
@@ -85,7 +90,49 @@ A conversão de texto corrido em blocos sanfona/aba/lista suporta múltiplos pad
 | 📊 **Imagem → Tabela** | Envia imagem de tabela para IA com visão e retorna HTML `<table>` editável com `<thead>`/`<tbody>` |
 | 📚 **Formatar Referências** | Envia referências selecionadas para IA e retorna HTML formatado em ABNT com negrito, links e espaçamento |
 | ❓ **Gerar Questões** | Cola questões em texto bruto, envia para IA e gera blocos `Q-QUESTION` com enunciado, conteúdo (afirmativas I/II/III, FONTE), alternativas e resposta correta |
+| 📄 **Importar Word** | Converte `.docx` para HTML via mammoth.js e insere o conteúdo no editor, detectando automaticamente blocos interativos marcados no texto |
 | ↩️ **Desfazer** | Reverte todas as operações realizadas na sessão atual |
+
+---
+
+## 📄 Função: Importar Word
+
+Permite importar arquivos `.docx` diretamente no editor da Realize sem copiar e colar manualmente. O script carrega **mammoth.js** via CDN na primeira utilização e o converte para HTML internamente no navegador.
+
+**Fluxo:**
+1. Clicar em **📄 Importar .docx** abre o seletor de arquivo
+2. Selecionar o arquivo `.docx`
+3. O conteúdo é convertido e inserido no cursor atual do editor
+
+**Blocos interativos reconhecidos automaticamente:**
+
+Para que o script crie um bloco interativo a partir do Word, basta envolver o conteúdo entre duas linhas com o nome do bloco entre aspas:
+
+```
+"Destaque"
+Texto do destaque aqui.
+"Destaque"
+
+"Sanfona"
+Título do item
+Conteúdo do item
+"Sanfona"
+```
+
+| Marcador no Word | Bloco gerado |
+|---|---|
+| `"Destaque"` | `D-DESTAQUE` |
+| `"Caixa"` | `D-CAIXA` |
+| `"Técnico"` | `D-PROGRAMACAO` |
+| `"Recuo"` | `D-CDIRETA` |
+| `"Saiba Mais"` | `U-SAIBAMAIS` |
+| `"Atenção"` | `U-ATENCAO` |
+| `"Interlocução"` | `U-INTERLOCUCAO` |
+| `"Sanfona"` | `I-ZSANFONA` |
+| `"Aba"` | `I-ABA` |
+| `"Lista Vertical"` | `I-LISTA-VERTICAL` |
+| `"Tópico"` | `E-TOPICO` |
+| `"Subtítulo"` | `e-subtitle` (`<h5>`) |
 
 ---
 
@@ -126,11 +173,11 @@ A função mais complexa do script. Aceita questões coladas em qualquer formato
 
 O script suporta três provedores para todas as funções que envolvem IA:
 
-| Provider | Texto | Visão (Imagem) | Plano Gratuito |
-|---|---|---|---|
-| **Gemini** (Google AI Studio) | ✅ | ✅ | ✅ Disponível |
-| **Claude** (Anthropic) | ✅ | ✅ | ❌ Requer créditos |
-| **ChatGPT** (OpenAI) | ✅ | ✅ (via URL) | ❌ Requer créditos |
+| Provider | Modelo | Texto | Visão (Imagem) | Plano Gratuito |
+|---|---|---|---|---|
+| **Gemini** (Google AI Studio) | `gemini-2.5-flash` | ✅ | ✅ | ✅ Disponível |
+| **Claude** (Anthropic) | `claude-sonnet-4-5` | ✅ | ✅ | ❌ Requer créditos |
+| **ChatGPT** (OpenAI) | `gpt-4o-mini` | ✅ | ✅ (via URL) | ❌ Requer créditos |
 
 A chave de API é salva no `localStorage` do navegador. Todas as chamadas com IA implementam **retry automático** em caso de rate limit, com contagem regressiva visível no painel do script.
 
@@ -166,4 +213,4 @@ realize-dom-injector/
 
 ---
 
-*Projeto desenvolvido para automação de fluxo de trabalho editorial. Demonstra análise de aplicações web, manipulação de DOM em contexto cross-origin, contorno de restrições de segurança do browser (tainted canvas, CORS), integração com APIs de IA multimodal e engenharia reversa de formatos proprietários de dados.*
+*Projeto desenvolvido para automação de fluxo de trabalho editorial. Demonstra análise de aplicações web, manipulação de DOM em contexto cross-origin, contorno de restrições de segurança do browser (tainted canvas, CORS), integração com APIs de IA multimodal, engenharia reversa de formatos proprietários de dados e conversão de documentos Word para o formato nativo da plataforma.*
