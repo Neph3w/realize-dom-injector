@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Realize – Automações
 // @namespace    http://tampermonkey.net/
-// @version      21.1
+// @version      21.3
 // @description  Formata figuras, parágrafos, links, referências e blocos na plataforma Realize
 // @match        *://vitru.realize.pro.br/*
 // @grant        none
@@ -73,6 +73,9 @@
     #btn-gerar-questoes     { background: #7c3aed; color: #fff; }
     #btn-gerar-questoes-ok  { background: #16a34a; color: #fff; }
     #btn-gerar-questoes-cancelar { background: #aaa; color: #fff; }
+
+    #btn-importar-word       { background: #1d4ed8; color: #fff; }
+    #rz-word-input           { display: none; }
     #rz-status { margin-top: 8px; padding: 8px 10px; border-radius: 6px; background: #f7f7f7; color: #555; font-size: 11px; line-height: 1.5; min-height: 36px; white-space: pre-wrap; max-height: 220px; overflow-y: auto; }
   `;
   document.head.appendChild(style);
@@ -120,6 +123,10 @@
 
     <div class="rz-secao">Referências (IA)</div>
     <button id="btn-formatar-refs">📚 Formatar referências selecionadas</button>
+
+    <div class="rz-secao">Importar Word</div>
+    <button id="btn-importar-word">📄 Importar .docx</button>
+    <input id="rz-word-input" type="file" accept=".docx" />
 
     <div class="rz-secao">Questões</div>
     <button id="btn-gerar-questoes">❓ Gerar questões</button>
@@ -1644,6 +1651,213 @@ ${texto}`;
     const semCorreta = questoes.filter(q => !(q.alternativas || []).some(a => a.correta));
     const avisoCorreta = semCorreta.length > 0 ? `\n⚠️ ${semCorreta.length} questão(ões) sem resposta marcada.` : '';
     status.textContent = `✅ ${questoes.length} questão(ões) gerada(s)!${avisoCorreta}`;
+  });
+
+
+  // ══════════════════════════════════════════════════════════════════════════
+  // ── IMPORTAR WORD (.docx) ─────────────────────────────────────────────────
+  // ══════════════════════════════════════════════════════════════════════════
+
+  const BLOCOS_REALIZE = {
+    'destaque':       { classe: 'D-DESTAQUE',       campo: 'destaque',  temTitulo: false, label: 'Destaque'       },
+    'caixa':          { classe: 'D-CAIXA',           campo: 'caixa',     temTitulo: false, label: 'Caixa'         },
+    'cor unica':      { classe: 'D-COR',             campo: 'texto',     temTitulo: false, label: 'Cor Única'     },
+    'cor única':      { classe: 'D-COR',             campo: 'texto',     temTitulo: false, label: 'Cor Única'     },
+    'tecnico':        { classe: 'D-PROGRAMACAO',     campo: 'texto',     temTitulo: false, label: 'Técnico'       },
+    'técnico':        { classe: 'D-PROGRAMACAO',     campo: 'texto',     temTitulo: false, label: 'Técnico'       },
+    'recuo':          { classe: 'D-CDIRETA',         campo: 'texto',     temTitulo: false, label: 'Recuo'         },
+    'saiba mais':     { classe: 'U-SAIBAMAIS',       campo: 'conteudo',  temTitulo: false, label: 'Saiba Mais',   extras: { pdf: '' } },
+    'atencao':        { classe: 'U-ATENCAO',         campo: 'conteudo',  temTitulo: false, label: 'Atencao',      extras: { pdf: '' } },
+    'atenção':        { classe: 'U-ATENCAO',         campo: 'conteudo',  temTitulo: false, label: 'Atenção',      extras: { pdf: '' } },
+    'interlocucao':   { classe: 'U-INTERLOCUCAO',    campo: 'conteudo',  temTitulo: true,  label: 'Interlocução'  },
+    'interlocução':   { classe: 'U-INTERLOCUCAO',    campo: 'conteudo',  temTitulo: true,  label: 'Interlocução'  },
+    'sanfona':        { classe: 'I-ZSANFONA',        campo: 'conteudo',  temTitulo: true,  label: 'Sanfona'       },
+    'aba':            { classe: 'I-ABA',              campo: 'conteudo',  temTitulo: true,  label: 'Aba'           },
+    'lista vertical': { classe: 'I-LISTA-VERTICAL',  campo: 'conteudo',  temTitulo: true,  label: 'Lista Vertical'},
+    'topico':         { classe: 'E-TOPICO',           campo: null,        temTitulo: false, label: null, tipoEspecial: 'topico'     },
+    'tópico':         { classe: 'E-TOPICO',           campo: null,        temTitulo: false, label: null, tipoEspecial: 'topico'     },
+    'subtitulo':      { classe: 'e-subtitle',          campo: null,        temTitulo: false, label: null, tipoEspecial: 'subtitulo'  },
+    'subtítulo':      { classe: 'e-subtitle',          campo: null,        temTitulo: false, label: null, tipoEspecial: 'subtitulo'  },
+  };
+
+  // Detecta se um elemento é um marcador de bloco ("Destaque", "Sanfona" etc.)
+  // Retorna a chave do mapa ou null
+  function detectarMarcador(el) {
+    if (!el || el.nodeType !== 1) return null;
+    // Normaliza aspas tipográficas e remove espaços
+    const txt = (el.textContent || '')
+      .replace(/[\u201C\u201D\u201E\u201F\u2033\u2036]/g, '"')
+      .trim();
+    // Aceita com ou sem aspas
+    const m = txt.match(/^"([^"]+)"$/) || (Object.keys(BLOCOS_REALIZE).includes(txt.toLowerCase()) ? [null, txt] : null);
+    if (!m) return null;
+    const chave = m[1].trim().toLowerCase();
+    return BLOCOS_REALIZE[chave] ? chave : null;
+  }
+
+  // Converte HTML do mammoth em array de nós DOM para o editor
+  function processarHtmlWord(htmlStr, iDoc) {
+    const parser  = new DOMParser();
+    const wordDoc = parser.parseFromString(htmlStr, 'text/html');
+    const nos     = [...wordDoc.body.childNodes];
+    const saida   = [];
+
+    let i = 0;
+    while (i < nos.length) {
+      const no = nos[i];
+      const marcador = detectarMarcador(no);
+
+      if (marcador) {
+        const cfg = BLOCOS_REALIZE[marcador];
+        // Coleta nós internos até o marcador de fechamento
+        const internos = [];
+        i++;
+        while (i < nos.length) {
+          if (detectarMarcador(nos[i]) === marcador) { i++; break; }
+          internos.push(nos[i]);
+          i++;
+        }
+
+        // Monta HTML interno
+        const tmpDiv = document.createElement('div');
+        internos.forEach(n => tmpDiv.appendChild(n.cloneNode(true)));
+
+        // Remove parágrafos puramente vazios do início e fim
+        while (tmpDiv.firstElementChild && !tmpDiv.firstElementChild.textContent.trim())
+          tmpDiv.firstElementChild.remove();
+        while (tmpDiv.lastElementChild && !tmpDiv.lastElementChild.textContent.trim())
+          tmpDiv.lastElementChild.remove();
+
+        let tituloEnc = '';
+        let tituloTexto = '';
+        let conteudoHtml = '';
+
+        if (cfg.temTitulo && tmpDiv.children.length > 0) {
+          const primEl = tmpDiv.children[0];
+          tituloTexto = (primEl.textContent || '').trim();
+          tituloEnc   = encodeURI(tituloTexto);
+          primEl.remove();
+        }
+        conteudoHtml = tmpDiv.innerHTML.trim();
+
+        // Blocos especiais: E-TOPICO e e-subtitle (sem JSON, sem data-interaction)
+        if (cfg.tipoEspecial === 'topico') {
+          // Texto do tópico = todo o conteúdo interno (ignora estrutura de título)
+          const textoTopico = tmpDiv.textContent.trim() || tituloTexto;
+          const divTopico = iDoc.createElement('div');
+          divTopico.className = 'E-TOPICO';
+          divTopico.textContent = textoTopico;
+          saida.push(divTopico);
+
+        } else if (cfg.tipoEspecial === 'subtitulo') {
+          const textoSub = tmpDiv.textContent.trim() || tituloTexto;
+          const h5 = iDoc.createElement('h5');
+          h5.className = 'e-subtitle';
+          h5.textContent = ' ' + textoSub;
+          saida.push(h5);
+
+        } else {
+          // Monta JSON do bloco padrão
+          const partes = [];
+          if (cfg.temTitulo) partes.push('"titulo":"' + tituloEnc + '"');
+          partes.push('"' + cfg.campo + '":"' + encodeURI(conteudoHtml) + '"');
+          if (cfg.extras) {
+            Object.entries(cfg.extras).forEach(([k, v]) => partes.push('"' + k + '":"' + v + '"'));
+          }
+          const jsonStr = '{' + partes.join(',') + '}';
+
+          const divBloco = iDoc.createElement('div');
+          divBloco.className = cfg.classe;
+          divBloco.setAttribute('data-interaction', 'true');
+          divBloco.innerHTML = '<div>' + jsonStr + '</div>\n' + cfg.label;
+          saida.push(divBloco);
+        }
+
+      } else {
+        // Nó comum
+        if (no.nodeType === 1 || (no.nodeType === 3 && no.textContent.trim())) {
+          saida.push(iDoc.importNode(no, true));
+        }
+        i++;
+      }
+    }
+    return saida;
+  }
+
+  // ── Botão e input file ────────────────────────────────────────────────────
+  const btnImportarWord = document.getElementById('btn-importar-word');
+  const wordFileInput   = document.getElementById('rz-word-input');
+
+  btnImportarWord.addEventListener('click', () => wordFileInput.click());
+
+  wordFileInput.addEventListener('change', async () => {
+    const file = wordFileInput.files[0];
+    if (!file) return;
+    wordFileInput.value = '';
+
+    const iDoc = getIframeDoc();
+    if (!iDoc) { status.textContent = '⚠️ Iframe do editor não encontrado.'; return; }
+
+    status.textContent = '⏳ Carregando mammoth.js...';
+
+    if (typeof mammoth === 'undefined') {
+      try {
+        await new Promise((resolve, reject) => {
+          const s = document.createElement('script');
+          s.src = 'https://cdnjs.cloudflare.com/ajax/libs/mammoth/1.8.0/mammoth.browser.min.js';
+          s.onload  = resolve;
+          s.onerror = () => reject(new Error('Falha ao carregar mammoth.js. Verifique sua conexão.'));
+          document.head.appendChild(s);
+        });
+      } catch (e) {
+        status.textContent = '❌ ' + e.message;
+        return;
+      }
+    }
+
+    status.textContent = '⏳ Convertendo .docx...';
+
+    let htmlStr;
+    try {
+      const arrayBuffer = await file.arrayBuffer();
+      const result = await mammoth.convertToHtml({ arrayBuffer });
+      htmlStr = result.value;
+    } catch (e) {
+      status.textContent = '❌ Erro ao converter .docx:\n' + e.message;
+      return;
+    }
+
+    status.textContent = '⏳ Processando conteúdo...';
+
+    const nos = processarHtmlWord(htmlStr, iDoc);
+    if (!nos.length) {
+      status.textContent = '⚠️ Nenhum conteúdo encontrado no arquivo.';
+      return;
+    }
+
+    // Insere no editor
+    const iWin = iDoc.defaultView || iDoc.parentWindow;
+    const sel  = iWin.getSelection();
+    let range;
+    if (sel && sel.rangeCount > 0) {
+      range = sel.getRangeAt(0);
+      range.collapse(false);
+    } else {
+      range = iDoc.createRange();
+      range.selectNodeContents(iDoc.body);
+      range.collapse(false);
+    }
+
+    backups.push({ tipo: 'importar-word', nos });
+
+    for (let j = nos.length - 1; j >= 0; j--) {
+      range.insertNode(nos[j]);
+    }
+    if (sel) sel.removeAllRanges();
+
+    const qtdBlocos = nos.filter(n => n.getAttribute && n.getAttribute('data-interaction')).length;
+    status.textContent = '✅ Importado! ' + nos.length + ' elemento(s) inserido(s)' +
+      (qtdBlocos ? ' (' + qtdBlocos + ' bloco(s) interativo(s))' : '') + '.';
   });
 
   // ── Desfazer ──────────────────────────────────────────────────────────────
