@@ -223,7 +223,7 @@ Para os casos em que a cota se esgota no meio do trabalho, **Colar tabela pronta
 
 ---
 
-## 🔧 Instalação
+## Instalação
 
 **Pré-requisito:** Extensão [Tampermonkey](https://www.tampermonkey.net/) instalada no navegador.
 
