@@ -1,4 +1,4 @@
-# ⚙️ Realize DOM Injector – Tampermonkey Userscript
+# Realize DOM Injector – Tampermonkey Userscript
 
 ![JavaScript](https://img.shields.io/badge/JavaScript-ES2020+-F7DF1E?style=flat-square&logo=javascript&logoColor=black)
 ![Tampermonkey](https://img.shields.io/badge/Tampermonkey-4.x-00485B?style=flat-square&logo=tampermonkey&logoColor=white)
@@ -11,7 +11,7 @@
 ![OpenAI](https://img.shields.io/badge/OpenAI-gpt--4o--mini-10A37F?style=flat-square&logo=openai&logoColor=white)
 ![Multimodal](https://img.shields.io/badge/Multimodal%20AI%20Vision-7C3AED?style=flat-square)
 
-## 📌 Descrição do Projeto
+## Descrição do Projeto
 
 Este projeto é um **userscript para o Tampermonkey** desenvolvido para automatizar tarefas repetitivas de formatação de conteúdo na plataforma **Realize**.
 
@@ -21,7 +21,7 @@ O painel roda em um estilo **glassmorphism** flutuante, com botões categorizado
 
 ---
 
-## 🚀 Tecnologias e Conceitos Utilizados
+## Tecnologias e Conceitos Utilizados
 
 - **JavaScript (ES2020+)** — lógica principal do script
 - **Tampermonkey API** — injeção de código no contexto da página (`GM_xmlhttpRequest`)
@@ -39,9 +39,9 @@ O painel roda em um estilo **glassmorphism** flutuante, com botões categorizado
 
 ---
 
-## ⚙️ Desafios Técnicos
+## Desafios Técnicos
 
-### 🔍 Engenharia Reversa da Plataforma
+### Engenharia Reversa da Plataforma
 
 O editor da Realize carrega o conteúdo dentro de um **iframe sem atributo `src`** (editor TinyMCE embutido). Todos os blocos interativos da plataforma são armazenados como `<div>` com `data-interaction="true"` contendo um **JSON com valores URL-encoded** internamente:
 
@@ -54,7 +54,7 @@ O editor da Realize carrega o conteúdo dentro de um **iframe sem atributo `src`
 
 O mesmo padrão se repete para blocos de questão (`Q-QUESTION`), sanfona (`I-ZSANFONA`), aba (`I-ABA`), lista vertical (`I-LISTA-VERTICAL`), destaques (`D-DESTAQUE`), entre outros — cada um com sua estrutura JSON interna. O script detecta, parseia e manipula esses blocos diretamente no DOM do iframe.
 
-### 🖼️ Extração de Imagem via Canvas (Vision)
+### Extração de Imagem via Canvas (Vision)
 
 Para enviar imagens do editor para a API de visão da IA, o script converte o elemento `<img>` para base64 usando `canvas.toDataURL()`. Como as imagens estão hospedadas em domínio externo, o canvas pode ser marcado como *tainted* e lançar `SecurityError`. O script implementa duas estratégias em cascata:
 
@@ -63,23 +63,23 @@ Para enviar imagens do editor para a API de visão da IA, o script converte o el
 
 Imagens grandes (acima de 1600px de lado ou 4MB) são recomprimidas em JPEG 85% antes do envio à IA, para caber nos limites de payload de cada provedor.
 
-### 🧩 Blocos Interativos Gerados via DOM
+### Blocos Interativos Gerados via DOM
 
 O formato exato de encoding dos blocos interativos foi mapeado por análise comparativa entre o HTML salvo pela plataforma e o comportamento do editor. A plataforma usa `encodeURI` (não `encodeURIComponent`) para os valores JSON — diferença que, se ignorada, causa caracteres corrompidos no conteúdo renderizado ao aluno (ex: vírgulas aparecem como `%2C`, barras como `%2F`).
 
-### 🔤 Decode Robusto de Texto
+### Decode Robusto de Texto
 
 Textos copiados do editor da plataforma frequentemente chegam com encoding parcial ou duplo (ex: `%252C` → `%2C` → `,`). O script implementa um loop de decode token a token que itera até o texto estabilizar, cobrindo qualquer profundidade de encoding sem lançar exceções em textos mistos com caracteres acentuados.
 
-### 🩹 Normalização de `&nbsp;` Quebrado
+### Normalização de `&nbsp;` Quebrado
 
 Em vários pontos do fluxo do editor (importação de Word, edições manuais, re-serializações sucessivas de `innerHTML`), a entidade `&nbsp;` pode acabar sendo escapada de novo e virar literalmente `&amp;nbsp;` no HTML salvo — o que faz o navegador do aluno exibir o texto cru `&nbsp;` colado ao lado de links ou no meio de frases, em vez de um espaço. O script varre tanto o texto visível da página (via `TreeWalker`) quanto os campos JSON codificados dos blocos interativos, desfaz o duplo-escape e converte toda entidade para o caractere `\u00A0` real — que sempre renderiza como espaço, independente de como o campo for reinserido depois.
 
-### 🔗 Formatação de Links em Duas Camadas
+### Formatação de Links em Duas Camadas
 
 Links são formatados tanto na página visível (elementos `<a>` reais no DOM) quanto **dentro do HTML codificado em JSON dos blocos interativos** (Atenção, Saiba Mais, Sanfona, Destaque etc.), que precisa ser decodificado, regex-processado preservando o restante do campo intocado (para não reescapar `&amp;` já existentes em outros hrefs) e recodificado. Parágrafos cujo texto inteiro é uma URL crua — sem nenhuma tag `<a>` — também são detectados e envolvidos automaticamente em uma âncora.
 
-### 📝 Detecção de Separadores para Blocos Interativos
+### Detecção de Separadores para Blocos Interativos
 
 A conversão de texto corrido em blocos sanfona/aba/lista suporta múltiplos padrões de separação título/conteúdo: separador `:`, travessão/hífen (` – `/` - `), e itens de `<ul><li>` (inclusive quando o editor remove o `<p>` interno do `<li>` automaticamente). Casos não reconhecidos são enviados à IA para identificação do título.
 
@@ -87,13 +87,13 @@ A conversão de texto corrido em blocos sanfona/aba/lista suporta múltiplos pad
 
 A importação de Word utiliza **mammoth.js** para converter o `.docx` em HTML, que é então processado pelo script para detectar marcadores de bloco Realize no texto (ex: `"Destaque"`, `"Sanfona"`, `"Lista Vertical"`). O parser coleta o conteúdo entre o marcador de abertura e o de fechamento e monta o JSON proprietário da plataforma no formato correto — sem nenhuma interação do servidor, inteiramente no navegador.
 
-### 🆘 Modo Fallback para Rate Limit de IA
+### Modo Fallback para Rate Limit de IA
 
 Como os provedores gratuitos de IA (principalmente Gemini) têm cota limitada, o script oferece um caminho manual para as funções de IA: **Colar tabela pronta (HTML)** e **Colar HTML pronto (referências)** permitem colar um resultado já gerado (por exemplo, em outra aba/conta) e inseri-lo diretamente no lugar certo do editor, reaproveitando a mesma lógica de localização de elemento (imagem selecionada ou seleção de texto) e de backup para desfazer.
 
 ---
 
-## 📦 Funcionalidades
+## Funcionalidades
 
 | Categoria | Função | Descrição |
 | --- | --- | --- |
@@ -117,7 +117,7 @@ Como os provedores gratuitos de IA (principalmente Gemini) têm cota limitada, o
 
 ---
 
-## 📄 Função: Importar Word
+## Função: Importar Word
 
 Permite importar arquivos `.docx` diretamente no editor da Realize sem copiar e colar manualmente. O script carrega **mammoth.js** via CDN na primeira utilização e o converte para HTML internamente no navegador.
 
@@ -162,7 +162,7 @@ A importação de Word (assim como a colagem manual de tabelas/referências) ent
 
 ---
 
-## ❓ Função: Gerar Questões
+## Função: Gerar Questões
 
 A função mais complexa do script. Aceita questões coladas em qualquer formato de texto bruto e gera os blocos `Q-QUESTION` nativos da plataforma.
 
@@ -198,7 +198,7 @@ A função mais complexa do script. Aceita questões coladas em qualquer formato
 
 ---
 
-## 🤖 Integração com IA
+## Integração com IA
 
 O script suporta três provedores, selecionáveis a qualquer momento no painel (a preferência é salva em `localStorage`), para todas as funções que envolvem IA:
 
@@ -233,11 +233,11 @@ Para os casos em que a cota se esgota no meio do trabalho, **Colar tabela pronta
 4. Salve com `Ctrl+S`
 5. Acesse a plataforma Realize (`vitru.realize.pro.br`) — o painel aparece automaticamente no canto inferior direito
 
-> ⚠️ Como é um userscript local, as chaves de API ficam salvas em texto puro no arquivo. Não compartilhe o script com as chaves preenchidas.
+> Como é um userscript local, as chaves de API ficam salvas em texto puro no arquivo. Não compartilhe o script com as chaves preenchidas.
 
 ---
 
-## 📁 Estrutura do Repositório
+## Estrutura do Repositório
 
 ```
 realize-dom-injector/
